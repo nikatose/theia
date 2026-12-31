@@ -1,0 +1,59 @@
+name: Validate mouse history navigation
+on:
+  push:
+    branches:
+      - validate/mouse-history-navigation-18690
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: --max_old_space_size=4096
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version: 24.x
+          registry-url: https://registry.npmjs.org
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.13'
+      - name: Install and compile
+        shell: bash
+        run: |
+          export CC=clang-15 CXX=clang++-15
+          npm ci
+          npm run compile
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Lint editor package
+        run: npm run lint --workspace @theia/editor
+      - name: Run regression suite
+        working-directory: packages/editor
+        shell: bash
+        run: |
+          set -o pipefail
+          ../../node_modules/.bin/mocha --config ../../configs/mocharc.yml lib/browser/editor-navigation-contribution.spec.js | tee /tmp/mouse-after.log
+          grep -F '4 passing' /tmp/mouse-after.log
+          grep -F 'suppresses mouseup for navigation buttons without navigating twice' /tmp/mouse-after.log
+      - name: Restore original implementation only
+        run: |
+          git restore --source=2a4afa9e98501e91ea8c26fa34fbe4933f1cc6dd -- packages/editor/src/browser/editor-navigation-contribution.ts
+          npm run compile --workspace @theia/editor
+      - name: Confirm regression fails on original code
+        working-directory: packages/editor
+        shell: bash
+        run: |
+          set +e
+          ../../node_modules/.bin/mocha --config ../../configs/mocharc.yml lib/browser/editor-navigation-contribution.spec.js --grep 'suppresses mouseup for navigation buttons without navigating twice' > /tmp/mouse-before.log 2>&1
+          code=$?
+          set -e
+          cat /tmp/mouse-before.log
+          test "$code" -ne 0
+          grep -F '1 failing' /tmp/mouse-before.log
+          grep -F 'suppresses mouseup for navigation buttons without navigating twice' /tmp/mouse-before.log
+          grep -F 'AssertionError' /tmp/mouse-before.log
